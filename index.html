@@ -1905,6 +1905,56 @@ function capParseAxa(lineasTxt){
     aviso: avisos.join(' ')};
 }
 
+// Colilla de Seguros Bolívar (Dirección Nacional de Pensiones). Siempre trae los últimos 3 meses:
+// se toma el mes más reciente y se avisa si los descuentos cambiaron entre meses.
+function capParseBolivar(lineasTxt){
+  const todo = lineasTxt.join(' ');
+  if(!/SEGUROS BOL[IÍ]VAR/i.test(todo) || !/COMPROBANTE DE PAGO A PENSIONADOS/i.test(todo)) return null;
+  const num = x => parseInt(String(x).replace(/[^\d]/g,''),10)||0;
+  const MESES = {ene:0,feb:1,mar:2,abr:3,may:4,jun:5,jul:6,ago:7,sep:8,oct:9,nov:10,dic:11};
+  const MES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+  const bloques = []; let cur = {conc:[], per:null, tot:null, neto:null};
+  for(const raw of lineasTxt){
+    const l = raw.replace(/\s+/g,' ').trim(); let m;
+    const pm = l.match(/\b(Ene|Feb|Mar|Abr|May|Jun|Jul|Ago|Sep|Oct|Nov|Dic)-(20\d{2})\b/i);
+    if(pm) cur.per = {m:MESES[pm[1].toLowerCase()], y:parseInt(pm[2],10)};
+    if(/TOTALES DEL PERIODO|NETO A PAGAR DEL PERIODO/i.test(l)) continue;
+    if((m = l.match(/Totales\s+\$\s*([\d,.]+)\s+\$\s*([\d,.]+)/i))){ cur.tot = {dv:num(m[1]), dd:num(m[2])}; continue; }
+    if((m = l.match(/Neto Pagado Periodo\s+\$\s*([\d,.]+)/i))){ cur.neto = num(m[1]); bloques.push(cur); cur = {conc:[], per:null, tot:null, neto:null}; continue; }
+    if((m = l.match(/^(.*?)\s*\$\s*([\d,.]+)\s+\$\s*([\d,.]+)\s*(?:\S{1,2})?$/))){
+      let n = m[1].replace(/\b(Ene|Feb|Mar|Abr|May|Jun|Jul|Ago|Sep|Oct|Nov|Dic)-20\d{2}\b/ig,'').replace(/^(?:[A-Z]{1,2}\s+)+/,'').replace(/(?:\s+[A-Z]{1,2})+$/,'').trim();
+      if(!n || /^Descripci/i.test(n)) continue;
+      cur.conc.push({n, dv:num(m[2]), dd:num(m[3])});
+    }
+  }
+  const val = bloques.filter(b=>b.conc.length);
+  if(!val.length) return null;
+  // El más reciente por fecha; si alguna fecha no se leyó, el último del documento.
+  const clave = b => b.per ? b.per.y*12+b.per.m : -1;
+  const ult = val.every(b=>b.per) ? val.slice().sort((a,b)=>clave(a)-clave(b)).pop() : val[val.length-1];
+  const ing = ult.conc.filter(c=>c.dv>0).map(c=>({n:c.n, v:c.dv}));
+  const ded = ult.conc.filter(c=>c.dd>0).map(c=>{
+    const it = {n:c.n.replace(/\s*\(\d+%\)\s*/,' ').replace(/\s+:\s+/,' : ').trim(), v:c.dd};
+    if(/EPS|SALUD|FONDO DE SOLIDARIDAD/i.test(c.n)) it.tipo = 'ley';
+    else if(/EMBARGO/i.test(c.n)) it.tipo = 'embargo';
+    else if(/PRESTAMO|LIBRANZA|CREDITO|CR[EÉ]DITO|ENT\. FINANCIERA|COOPERATIVA|BANCO/i.test(c.n)) it.tipo = 'libranza';
+    return it; });
+  if(!ing.length) return null;
+  const base = ing.filter(d=>/MESADA/i.test(d.n)); const ingreso = (base.length?base:ing).reduce((a,d)=>a+d.v,0);
+  const sumD = ded.reduce((a,d)=>a+d.v,0), sumI = ing.reduce((a,d)=>a+d.v,0);
+  const cuadra = (!ult.tot || (Math.abs(ult.tot.dd-sumD)<=1 && Math.abs(ult.tot.dv-sumI)<=1)) && (ult.neto==null || Math.abs(sumI-sumD-ult.neto)<=1);
+  const perTxt = b => b.per ? MES[b.per.m]+' de '+b.per.y : '';
+  const avisos = ['La colilla de Seguros Bolívar trae los últimos 3 meses: se tomó el más reciente ('+(perTxt(ult)||'último del documento')+').'];
+  if(!cuadra) avisos.push('Los totales leídos no cuadran con la suma de los conceptos: revisa los valores contra la colilla.');
+  // ¿Cambió algo entre meses? (descuento nuevo, que desapareció o que cambió de valor)
+  const firma = b => b.conc.map(c=>c.n+'|'+c.dv+'|'+c.dd).sort().join('#');
+  if(val.length>1 && val.some(b=>firma(b)!==firma(ult))) avisos.push('Los valores no son iguales en los 3 meses: revisa en la colilla qué descuento cambió.');
+  const tipoB = ((todo.match(/Tipo Pensi[oó]n:\s*(Invalidez|Vejez|Sobrevivencia|Sobrevivientes|Sustituci[oó]n)/i)||[])[1]||'').toLowerCase();
+  if(/invalidez/.test(tipoB)) avisos.push('Pensión de invalidez: para radicar se necesita la resolución y la calificación médica.');
+  return {pagaduria:'fondos_priv', fondo:'Seguros Bolívar', ingreso, otrosDev: ing.filter(d=>base.length && !base.includes(d)), lineas: ded,
+    tipo:'Seguros Bolívar'+(tipoB?' · pensión de '+tipoB:''), periodo: perTxt(ult), aviso: avisos.join(' ')};
+}
+
 // Colilla de pago de pensionados de Asulado Seguros de Vida (renta vitalicia, formato propio de Asulado).
 function capParseAsulado(lineas){
   const iHead = lineas.findIndex(l=>/Conceptos Liquidados/i.test(capTxt(l)) && l.items.some(i=>/^Descuentos$/i.test(i.t.trim())));
@@ -1951,6 +2001,7 @@ function capDatosCliente(lineas){
     [/\bNombre\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ ]{4,}?)\s+Documento\s+(\d{6,11})/, 1, 2],
     [/NOMBRE:\s*([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ ]{4,}?)\s+(?:\|\s*)?FECHA DE EXPEDICI[\s\S]{0,400}?IDENTIFICACI[OÓ]N:?\s*(\d{6,11})/, 1, 2],
     [/Apellidos y nombres:\s*(.+?)\s+Documento de identidad:\s*(\d{6,11})/i, 1, 2],
+    [/Se[ñn]or\s*\(a\):?\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ ]{4,}?)\s+(?:CR|CL|KR|CRA|CALLE|CARRERA|AV|DG|TV|MZ|BRR|VDA)\b[\s\S]{0,250}?\bCC-?\s*(\d{6,11})/, 1, 2],
     [/ASEGURADO\/PENSIONADO:\s*[A-Z]?(\d{5,11})\s*-\s*([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ ]+?)(?=\s+(?:Concepto|[A-Z][a-z])|$)/, 2, 1]
   ];
   for(const [re,iN,iC] of prueba){ if((m = todo.match(re))){ nom = m[iN]; ced = m[iC]; break; } }
@@ -2062,6 +2113,7 @@ async function capLeerColilla(file){
     else if(/DIVRI|VETERANOS/i.test(todo) && /Devengado/i.test(todo)) r = capParseDivri(lineas);
     else if(/Protecci[oó]n/i.test(todo) && /Descuentos Mesada/i.test(todo)) r = capParseProteccion(lineas.map(capTxt));
     else if(/CAJA DE RETIRO DE LAS FUERZAS MILITARES/i.test(todo)) r = capParseCremil(lineas.map(capTxt));
+    else if(/SEGUROS BOL[IÍ]VAR/i.test(todo) && /COMPROBANTE DE PAGO A PENSIONADOS/i.test(todo)) r = capParseBolivar(lineas.map(capTxt));
     else if(/AXA COLPATRIA/i.test(todo)) r = capParseAxa(lineas.map(capTxt));
     else if(/ASULADO/i.test(todo) && /Conceptos Liquidados/i.test(todo)) r = capParseAsulado(lineas);
     else if(/Suramericana/i.test(todo) && /Deducciones/i.test(todo)) r = capParseSura(lineas);
@@ -2073,7 +2125,7 @@ async function capLeerColilla(file){
       box.innerHTML='Leyendo la colilla con reconocimiento de texto (puede tardar unos segundos)...';
       const o = await capOcrPdf(file); txt = o.lo; r = o.r;
     }
-    if(!r) throw new Error('Todavía no reconozco el formato de esta colilla. Por ahora leo Colpensiones, FOPEP, Fiduprevisora, CASUR, CAGEN/TEGEN, Mindefensa (DIVRI), Seguros Alfa, Sura, Asulado, Protección, AXA Colpatria, CREMIL y secretarías de educación con Humano en Línea; digita los valores a mano.');
+    if(!r) throw new Error('Todavía no reconozco el formato de esta colilla. Por ahora leo Colpensiones, FOPEP, Fiduprevisora, CASUR, CAGEN/TEGEN, Mindefensa (DIVRI), Seguros Alfa, Sura, Asulado, Seguros Bolívar, Protección, AXA Colpatria, CREMIL y secretarías de educación con Humano en Línea; digita los valores a mano.');
     document.getElementById('cap-pag').value = r.pagaduria; capCambioPag();
     if(r.pagaduria==='fondos_priv' && r.fondo) document.getElementById('cap-fondo').value = r.fondo;
     if(r.pagaduria==='sed'){
