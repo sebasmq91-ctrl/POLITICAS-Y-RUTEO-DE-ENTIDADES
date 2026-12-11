@@ -1024,6 +1024,9 @@ tr.fila-propia > td:first-child{box-shadow:inset 4px 0 0 #0B2A6B}
       <div class="cap-f"><label>Tasa Banco Pichincha (% M.V.)</label>
         <input id="cap-tasa-pich" inputmode="decimal" value="1,33" oninput="capCalcular()">
         <small>La que arroja la calculadora de Pichincha para el cliente.</small></div>
+      <div class="cap-f"><label>Tasa especial Sudameris (% M.V.)</label>
+        <input id="cap-tasa-sud" inputmode="decimal" placeholder="Vacío: tasas de cartelera" oninput="capCalcular()">
+        <small>Para refinanciar clientes que ya tienen Sudameris o para una tasa aprobada por el banco. Sale de primera y las demás líneas quedan para comparar.</small></div>
       <div class="cap-f" id="cap-fintra-wrap" style="display:none"><label>Tasas Fintra</label>
         <select id="cap-fintra-linea" onchange="capCalcular()"><option value="campana">Campaña docente (septiembre y octubre 2026)</option><option value="estandar">Estándar</option></select></div>
       <div class="cap-f" id="cap-suenos-wrap" style="display:none"><label>Condición Sueños (Tu Ángel)</label>
@@ -2076,7 +2079,7 @@ function capNuevoEstudio(){
   const cv = document.getElementById('cap-colilla-vista'); if(cv) cv.innerHTML = ''; capCapSlip = null;
   ['cap-ingreso','cap-ley','cap-actuales','cap-compras','cap-monto','cap-edad','cap-score','cap-antig','cap-margen','ch-in-nom','ch-in-ced','ch-in-tel','ch-in-obs'].forEach(id=>{ const el = document.getElementById(id); if(el) el.value = ''; });
   const def = {'cap-pag':'colpensiones','cap-rep':'sin','cap-plazo':'144','cap-contrato':'propiedad','cap-sed':'Antioquia (Seduca)','cap-fondo':'Protección',
-    'cap-norma':'auto','cap-orden':'sugerido','cap-prod-credia':'est','cap-tasa-proak':'0.0165','cap-perfil-proak':'p4','cap-tasa-excel':'0.0168','cap-tasa-ban100':'0.0146','cap-fga-ban100':'0.15','cap-tasa-pich':'1,33','cap-fintra-linea':'campana'};
+    'cap-norma':'auto','cap-orden':'sugerido','cap-prod-credia':'est','cap-tasa-proak':'0.0165','cap-perfil-proak':'p4','cap-tasa-excel':'0.0168','cap-tasa-ban100':'0.0146','cap-fga-ban100':'0.15','cap-tasa-pich':'1,33','cap-tasa-sud':'','cap-fintra-linea':'campana'};
   Object.entries(def).forEach(([id,v])=>{ const el = document.getElementById(id); if(el) el.value = v; });
   const sx = document.getElementById('cap-tasa-solux'); if(sx){ sx.disabled = false; sx.value = 'kp3'; delete sx.dataset.antes; }
   const sb = document.getElementById('cap-tasa-ban100'); if(sb){ sb.disabled = false; delete sb.dataset.antes; delete sb.dataset.casur; }
@@ -2482,6 +2485,21 @@ const LIQ_SUD = {
   // monto total de compra = saldo + 4x1000 + estudio + (transferencia + 22.700) por cheque; intereses causados = 2 meses sobre ese total
   mesesCausados:2, gmfCompra:0.004, porCheque:69370, margen:{casur:10000}
 };
+// Factor por millón para una tasa que no está en las tablas: cuota de la tasa + el seguro que traen las tablas
+// (el seguro se toma de las líneas de 1,48 % y 1,75 % para el mismo plazo, en proporción a la tasa).
+function capSudFactor(t, k){
+  const L = LIQ_SUD, n = L.plazos[k], pmt = r => r/(1-Math.pow(1+r,-n))*1e6;
+  const a = L.lineas.p148, b = L.lineas.p175;
+  const sa = a.f[k]-pmt(a.tasa), sb = b.f[k]-pmt(b.tasa);
+  const seg = sa + (sb-sa)*(t-a.tasa)/(b.tasa-a.tasa);
+  return pmt(t) + Math.max(seg, 0);
+}
+// Saldo que se recoge del mismo Sudameris (refinanciación) y cuántas compras son con otras entidades.
+function capSudRefi(){
+  const es = n => /SUDAMERIS|GNB/i.test(n||'');
+  const d = (capDescLeidos||[]).filter(x=>x.compra && es(x.n)), x = (capExtras||[]).filter(y=>y.v>0 && es(y.n));
+  return {saldo: d.reduce((s,y)=>s+(y.saldoCompra||0),0) + x.reduce((s,y)=>s+(y.v||0),0), n: d.filter(y=>y.saldoCompra>0).length + x.length};
+}
 function capSudameris(c){
   const L = LIQ_SUD, e = loadData().pols.find(x=>x.entidad==='SUDAMERIS');
   if(!e || e.activa===false) return [];
@@ -2498,9 +2516,13 @@ function capSudameris(c){
   const k = L.plazos.indexOf(n);
   const opciones = c.embargo ? [['p210','Excepción con embargo']] : docente ? [['p185','Docentes (segmento educativo)']] :
     [['p175','Pensionados (tasa de cartelera)'], ['p151','Campaña 20 a 120 millones con compra de cartera'], ...(c.pag==='colpensiones'?[['p148','Colpensiones con cuenta pensional en Sudameris']]:[])];
+  const tEsp = (parseFloat((document.getElementById('cap-tasa-sud')||{}).value?.replace(',','.')||'')||0)/100;
+  if(tEsp>0) opciones.unshift(['esp','Tasa especial '+capPct(tEsp)]);
+  const refi = capSudRefi(), refiSaldo = Math.min(refi.saldo, c.compras||0);
   const out = [];
   for(const [id,nom] of opciones){
-    const ln = L.lineas[id], avisos = [];
+    const ln = id==='esp' ? {tasa:tEsp, f:L.plazos.map((_,i)=>capSudFactor(tEsp,i))} : L.lineas[id], avisos = [];
+    if(id==='esp') avisos.push('Tasa escrita por la analista: confírmala con Sudameris antes de radicar.');
     if(n!==c.plazo) avisos.push('Plazo de la tabla de factores: '+n+' meses.');
     let monto = cuota/ln.f[k]*1e6, cuotaUsada = cuota;
     if(monto>L.montoMax){ cuotaUsada = cuota*L.montoMax/monto; monto = L.montoMax; avisos.push('Monto limitado al tope de la entidad.'); }
@@ -2514,11 +2536,16 @@ function capSudameris(c){
     if(c.rep==='alto' && e.aviso_reporte) avisos.push(e.aviso_reporte);
     let costos = L.estudio + L.transferencia;
     if(c.compras>0){
-      const cheques = Math.max(1, capNumCompras());
-      const total = c.compras*(1+L.gmfCompra) + L.estudio + cheques*L.porCheque;
-      const causados = total*ln.tasa*L.mesesCausados;
-      costos = total - c.compras + causados;
-      avisos.push('Compra de cartera ('+cheques+' cheque'+(cheques>1?'s':'')+'): monto total de compra '+capPesos(total)+' más '+capPesos(causados)+' de intereses causados ('+L.mesesCausados+' meses).');
+      // Refinanciación (se recoge el mismo Sudameris): solo se cobra de nuevo el estudio, sin intereses causados, cheque ni 4x1000.
+      const ext = c.compras - refiSaldo;
+      if(ext>0){
+        const cheques = Math.max(1, capNumCompras() - refi.n);
+        const total = ext*(1+L.gmfCompra) + L.estudio + cheques*L.porCheque;
+        const causados = total*ln.tasa*L.mesesCausados;
+        costos = total - ext + causados;
+        avisos.push('Compra de cartera ('+cheques+' cheque'+(cheques>1?'s':'')+'): monto total de compra '+capPesos(total)+' más '+capPesos(causados)+' de intereses causados ('+L.mesesCausados+' meses).');
+      } else costos = L.estudio;
+      if(refiSaldo>0) avisos.push('Refinanciación de Sudameris ('+capPesos(refiSaldo)+'): solo se cobra de nuevo el estudio, sin intereses causados.');
     }
     out.push({...base0, nombre:'Sudameris · '+nom, cuota:cuotaUsada, tasa:ln.tasa, plazo:n, monto, costos, desembolso: monto - costos - c.compras, avisos});
   }
@@ -2898,7 +2925,7 @@ function capFlagAjustes(pag){
   const v = id => (document.getElementById(id)||{}).value;
   const cambios = [
     v('cap-prod-credia')!=='est', v('cap-tasa-proak')!=='0.0165', v('cap-perfil-proak')!=='p4', !document.getElementById('cap-tasa-solux').disabled && v('cap-tasa-solux')!=='kp3',
-    v('cap-tasa-excel')!=='0.0168', v('cap-fga-ban100')!=='0.15', v('cap-tasa-ban100')!==(pag==='casur'?'0.0179':'0.0146'), (v('cap-tasa-pich')||'').trim()!=='1,33',
+    v('cap-tasa-excel')!=='0.0168', v('cap-fga-ban100')!=='0.15', v('cap-tasa-ban100')!==(pag==='casur'?'0.0179':'0.0146'), (v('cap-tasa-pich')||'').trim()!=='1,33', (v('cap-tasa-sud')||'').trim()!=='',
     (v('cap-margen')||'').replace(/[^\d]/g,'')!=='', v('cap-norma')!=='auto',
     pag==='sed' && v('cap-fintra-linea')!=='campana', pag==='sed' && v('cap-cond-suenos')!=='gen'
   ].filter(Boolean).length;
