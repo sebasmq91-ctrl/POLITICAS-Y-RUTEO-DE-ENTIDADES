@@ -759,6 +759,21 @@ tr.fila-propia > td:first-child{box-shadow:inset 4px 0 0 #0B2A6B}
 .bus-ver:hover{background:#086A77}
 .pol-card.bus-flash{outline:3px solid #F2B705;outline-offset:2px}
 @media (max-width:600px){ .bus-grid{grid-template-columns:1fr} .bus-head{padding:14px} }
+.bus-sw{display:inline-flex;border:1px solid #CFE3E3;border-radius:10px;overflow:hidden;margin:2px 0 10px}
+.bus-sw button{border:none;background:#fff;color:#0A5F6B;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer}
+.bus-sw button.on{background:#0A7F8F;color:#fff}
+.bus-grp{background:#fff;border:1px solid #D9E6E6;border-radius:12px;margin-bottom:12px;overflow:hidden}
+.bus-grp-h{background:#F1F8F8;padding:9px 14px;font-weight:700;color:#0B2A3A;font-size:14px}
+.bus-grp-h span{background:#0A7F8F;color:#fff;border-radius:999px;padding:1px 8px;font-size:11.5px;margin-left:6px}
+.bus-row{display:flex;align-items:center;gap:10px;padding:8px 14px;border-top:1px solid #EEF3F3}
+.bus-row-n{flex:1;font-size:13px;color:#1D3036;min-width:0}
+.bus-row-prox .bus-row-n{color:#7A4B00}
+.bus-row-prox{background:#FFFAF0}
+.bus-ent{display:flex;align-items:center;gap:6px;border:1px solid #CFE3E3;background:#fff;border-radius:8px;padding:4px 9px;cursor:pointer;flex:none;max-width:48%}
+.bus-ent:hover{background:#EEF8F8}
+.bus-ent img{height:18px;width:auto;max-width:46px;object-fit:contain}
+.bus-ent span{font-size:12px;font-weight:700;color:#0A5F6B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:600px){ .bus-row{flex-direction:column;align-items:flex-start} .bus-ent{max-width:100%} }
 </style>
 </head>
 <body>
@@ -948,8 +963,8 @@ tr.fila-propia > td:first-child{box-shadow:inset 4px 0 0 #0B2A6B}
   <div class="bus-wrap">
     <div class="bus-head">
       <h2>¿Qué entidades manejan esta pagaduría?</h2>
-      <p>Escribe una pagaduría (Colpensiones, Porvenir, Secretaría de Educación de Antioquia, Municipio de Medellín...) o el nombre de una entidad. Luego entra a sus políticas para revisar las condiciones.</p>
-      <input id="bus-q" type="search" autocomplete="off" placeholder="Busca una pagaduría o una entidad" oninput="busPintar()">
+      <p>Escribe una ciudad (Pereira, Barranquilla...), una pagaduría (Colpensiones, Porvenir, Fiscalía, ICBF, Secretaría de Educación de Antioquia...) o el nombre de una entidad. Luego entra a sus políticas para revisar las condiciones.</p>
+      <input id="bus-q" type="search" autocomplete="off" placeholder="Busca una ciudad, una pagaduría o una entidad" oninput="busVista=null;busPintar()">
       <div class="bus-chips">
         <button onclick="busEj('Colpensiones')">Colpensiones</button><button onclick="busEj('FOPEP')">FOPEP</button><button onclick="busEj('CASUR')">CASUR</button><button onclick="busEj('CREMIL')">CREMIL</button><button onclick="busEj('Fiduprevisora')">Fiduprevisora</button><button onclick="busEj('Porvenir')">Porvenir</button><button onclick="busEj('Protección')">Protección</button><button onclick="busEj('Secretaría de Educación')">Docentes (SED)</button>
       </div>
@@ -1315,7 +1330,13 @@ function busPintar(){
   res.sort((a,b)=> soloProx(a)-soloProx(b) || top(b)-top(a) || (b.e.entidad===ENT_PROPIA)-(a.e.entidad===ENT_PROPIA));
   if(!res.length){ box.innerHTML = '<div class="bus-vacio">Ninguna entidad activa tiene registrada "'+escHtmlBus(raw)+'". Si es una pagaduría nueva, confírmala directamente con las entidades.</div>'; return; }
   const esSed = esSedQ;
-  box.innerHTML = '<div class="bus-n">'+res.length+' entidad'+(res.length>1?'es':'')+' para "'+escHtmlBus(raw)+'"</div>'
+  // Vista por tipo de pagaduría (docentes, gobierno, pensionados, privados) cuando la búsqueda encuentra convenios de los listados.
+  const conDet = res.some(r=>r.motivos.some(m=>m.det && m.det.length));
+  // Si se escribió una pagaduría conocida (Colpensiones, CASUR...) se ve por entidad; si es una ciudad o un convenio, por tipo.
+  const vista = !conDet ? 'entidad' : (busVista || (alias.length ? 'entidad' : 'tipo'));
+  const sw = conDet ? '<div class="bus-sw"><button class="'+(vista==='tipo'?'on':'')+'" onclick="busVista=\'tipo\';busPintar()">Por tipo de pagaduría</button><button class="'+(vista==='entidad'?'on':'')+'" onclick="busVista=\'entidad\';busPintar()">Por entidad</button></div>' : '';
+  if(vista==='tipo'){ box.innerHTML = sw + busPorTipo(res, toks, raw, parcial, esSed); return; }
+  box.innerHTML = sw + '<div class="bus-n">'+res.length+' entidad'+(res.length>1?'es':'')+' para "'+escHtmlBus(raw)+'"</div>'
     + (parcial ? '<div class="bus-nota">No hay una coincidencia exacta: estas son las más parecidas. Revisa el nombre de la pagaduría.</div>' : '')
     + (esSed ? '<div class="bus-nota">Docentes: la herramienta valida el tipo de contrato; la secretaría específica se confirma a mano con la entidad.</div>' : '')
     + '<div class="bus-grid">' + res.map(({e,motivos})=>{
@@ -1329,6 +1350,37 @@ function busPintar(){
         + '<button class="bus-ver" onclick="busIrPolitica(\''+e.entidad.replace(/'/g,"\\'")+'\')">Ver políticas de '+escHtmlBus(e.entidad)+'</button>'
         + '</div>';
     }).join('') + '</div>';
+}
+let busVista = null;
+const BUS_CATS = ['Docentes','Educativo (otros)','Empleados públicos','Pensionados','Empleados privados','Otros'];
+function busCat(d){
+  const m = d.match(/^(Docentes|Educativo \(otros\)|Empleados públicos|Pensionados|Empleados privados|Empleados) · /);
+  if(m) return {cat: m[1]==='Empleados' ? 'Empleados privados' : m[1], nom: d.slice(m[0].length)};
+  const n = normTxt(d);
+  return {cat: /pension|jubilad|retirad/.test(n) ? 'Pensionados' : /educ|docente|seduca/.test(n) ? 'Docentes' : 'Empleados públicos', nom: d};
+}
+function busPorTipo(res, toks, raw, parcial, esSed){
+  const grupos = {}, sinLista = [];
+  res.forEach(({e,motivos})=>{
+    const dets = motivos.filter(m=>m.det && m.det.length);
+    if(!dets.length){ sinLista.push({e,motivos}); return; }
+    dets.forEach(m=>m.det.forEach(d=>{ const {cat,nom} = busCat(d); (grupos[cat] = grupos[cat]||[]).push({e, nom, prox:!!m.prox || /suspendido/i.test(d)}); }));
+  });
+  const btn = e => '<button class="bus-ent" onclick="busIrPolitica(\''+e.entidad.replace(/'/g,"\\'")+'\')" title="Ver políticas de '+escHtmlBus(e.entidad)+'">'+(ENTITY_LOGOS[e.entidad]?'<img src="'+ENTITY_LOGOS[e.entidad]+'" alt="">':'')+'<span>'+escHtmlBus(e.entidad)+'</span></button>';
+  const total = Object.values(grupos).reduce((a,g)=>a+g.length,0);
+  let h = '<div class="bus-n">'+total+' convenio'+(total!==1?'s':'')+' para "'+escHtmlBus(raw)+'"</div>'
+    + (parcial ? '<div class="bus-nota">No hay una coincidencia exacta: estas son las más parecidas. Revisa el nombre de la pagaduría.</div>' : '')
+    + (esSed || grupos['Docentes'] ? '<div class="bus-nota">Docentes: la herramienta valida el tipo de contrato; la secretaría específica se confirma a mano con la entidad.</div>' : '');
+  BUS_CATS.filter(c=>grupos[c]).forEach(c=>{
+    const filas = grupos[c].sort((a,b)=>(a.prox-b.prox) || (b.e.entidad===ENT_PROPIA)-(a.e.entidad===ENT_PROPIA) || a.nom.localeCompare(b.nom));
+    h += '<div class="bus-grp"><div class="bus-grp-h">'+escHtmlBus(c)+' <span>'+filas.length+'</span></div>'
+      + filas.map(f=>'<div class="bus-row'+(f.prox?' bus-row-prox':'')+'"><div class="bus-row-n">'+busMarcar(f.nom,toks)+'</div>'+btn(f.e)+'</div>').join('') + '</div>';
+  });
+  if(sinLista.length){
+    h += '<div class="bus-grp"><div class="bus-grp-h">También lo nombran en sus pagadurías <span>'+sinLista.length+'</span></div>'
+      + sinLista.map(({e,motivos})=>'<div class="bus-row'+(motivos.every(m=>m.prox)?' bus-row-prox':'')+'"><div class="bus-row-n">'+motivos.map(m=>escHtmlBus(m.t)).join(' · ')+'</div>'+btn(e)+'</div>').join('') + '</div>';
+  }
+  return h;
 }
 function busIrPolitica(nombre){
   const btn = [...document.querySelectorAll('.tab-btn')].find(b=>/Políticas/.test(b.textContent));
@@ -1624,7 +1676,8 @@ const CONCEPTOS = {
   ]
 };
 function capTipoConcepto(pag, nombre){
-  for(const [re,t] of [...(CONCEPTOS[pag]||[]), ...CONCEPTOS._comun]) if(re.test(nombre)) return t;
+  const sinTilde = String(nombre||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  for(const [re,t] of [...(CONCEPTOS[pag]||[]), ...CONCEPTOS._comun]) if(re.test(nombre) || re.test(sinTilde)) return t;
   return 'libranza';
 }
 let capDescLeidos = [];
@@ -1705,7 +1758,11 @@ function capParseCasur(lineas){
     ded.push({n, v:capValor(l.items[iv].t), cuotas});
   }
   const todo = lineas.map(capTxt).join(' ');
-  return {pagaduria:'casur', ingreso, otrosDev:[], lineas: ded, tipo:'', periodo:(todo.match(/Mes:\s*([A-ZÁÉÍÓÚ]+ de \d{4})/i)||[])[1]||''};
+  // Se cuadra con el Total Deducido (sobre todo cuando la colilla llega como imagen).
+  const tot = capValor((todo.match(/Total Deducido:?\s*(\$\s*[\d.,]+)/i)||[])[1]||'');
+  const sum = ded.reduce((a,d)=>a+(d.v||0),0);
+  const aviso = tot && Math.abs(tot-sum)>1 ? 'Los descuentos leídos ('+capPesos(sum)+') no cuadran con el Total Deducido ('+capPesos(tot)+'): revisa los valores contra la colilla.' : '';
+  return {pagaduria:'casur', ingreso, otrosDev:[], lineas: ded, tipo:'', periodo:(todo.match(/Mes:\s*([A-ZÁÉÍÓÚ]+ de \d{4})/i)||[])[1]||'', aviso};
 }
 
 // Reconocimiento de texto para colillas que vienen como imagen (Humano en Línea y fotos).
@@ -1718,26 +1775,76 @@ function capCargarOcr(){
   return new Promise((ok,mal)=>{ const sc=document.createElement('script'); sc.src=OCR_JS; sc.onload=()=>ok(window.Tesseract);
     sc.onerror=()=>mal(new Error('No se pudo cargar el lector de imágenes. Revisa la conexión a internet.')); document.head.appendChild(sc); });
 }
-async function capOcr(fuente){
+// Lo último que leyó el OCR, también como líneas con posición de cada palabra (igual que un PDF original),
+// para que la imagen se pueda leer con los mismos lectores de cada pagaduría.
+let capOcrObj = [];
+async function capOcr(fuente, escala){
   const T = await capCargarOcr();
   if(!capOcrWorker) capOcrWorker = await T.createWorker('spa', 1, OCR_OPC);
   const { data } = await capOcrWorker.recognize(fuente);
+  const k = escala || 1;
+  capOcrObj = data.lines.map((l,i)=>{
+    const items = [];
+    (l.words||[]).forEach(w=>{
+      const t = (w.text||'').trim(); if(!t) return;
+      const it = {t, x:w.bbox.x0/k, y:-(w.bbox.y0/k)};
+      const prev = items[items.length-1];
+      // "$" suelto se une con el número que sigue ("$ 3.227.539" -> "$3.227.539").
+      if(prev && /^\$$/.test(prev.t) && /^[\d.,]+$/.test(t)){ prev.t += t; return; }
+      items.push(it);
+    });
+    return {y: -(l.bbox.y0/k), items};
+  }).filter(l=>l.items.length);
   return data.lines.map(l=>l.text.replace(/\s+/g,' ').trim()).filter(Boolean);
 }
-// Fotos y capturas: se agranda la imagen antes de leerla (las capturas pequeñas se leen mal). Si los totales no cuadran, se intenta otra vez con otro tamaño.
+// Con lo leído por OCR se prueban todos los formatos conocidos (no solo los que suelen llegar como imagen).
+function capOcrDetectar(lo){
+  return capParseHumano(lo) || capParseFopep(lo) || capParseProteccion(lo) || capParseCremil(lo) || capDetectarFormato(capOcrObj, true);
+}
+// Borra las líneas de las tablas (bordes de celdas): el OCR lee mal el texto encerrado en cuadros.
+function capSinLineas(cv){
+  const g = cv.getContext('2d'), w = cv.width, h = cv.height, im = g.getImageData(0,0,w,h), a = im.data;
+  const osc = new Uint8Array(w*h); for(let i=0;i<w*h;i++) osc[i] = a[i*4]<140 ? 1 : 0;
+  const borrar = new Uint8Array(w*h), minH = Math.round(w*0.08), minV = Math.round(h*0.03);
+  for(let y=0;y<h;y++){ let run=0; for(let x=0;x<=w;x++){ if(x<w && osc[y*w+x]) run++; else { if(run>=minH) for(let z=x-run;z<x;z++) borrar[y*w+z]=1; run=0; } } }
+  for(let x=0;x<w;x++){ let run=0; for(let y=0;y<=h;y++){ if(y<h && osc[y*w+x]) run++; else { if(run>=minV) for(let z=y-run;z<y;z++) borrar[z*w+x]=1; run=0; } } }
+  for(let i=0;i<w*h;i++) if(borrar[i]){ a[i*4]=a[i*4+1]=a[i*4+2]=255; }
+  g.putImageData(im,0,0); return cv;
+}
+// Qué tan confiable es lo leído: ingreso, descuentos, cédula y, sobre todo, que los descuentos cuadren con el total de la colilla.
+function capOcrCalidad(r, lo){
+  if(!r) return -99;
+  let p = 0; const lin = r.lineas||[];
+  if(r.ingreso>0) p += 3; if(lin.length) p += 1; if(r.aviso) p -= 3;
+  if(capDatosCliente(lo).cedula) p += 1;
+  const todo = lo.join(' '), sum = lin.reduce((a,d)=>a+(d.v||0),0);
+  const m = todo.match(/TOTAL (?:DEDUCIDOS?|DESCUENTOS|EGRESOS)\s*:?\s*\$?\s*([\d.,]+)/i);
+  if(m){ const t = capValor(m[1]); if(t && Math.abs(t-sum)<=2) p += 4; else if(t) p -= 2; }
+  if(lin.some(d=>/\b(TOTAL|NETO|el día|se expide)\b/i.test(d.n))) p -= 2;   // se coló texto que no es un descuento
+  return p;
+}
+// Se prueban varias versiones de la imagen (más grande, con más contraste, sin las líneas de la tabla) y se queda con la lectura más confiable.
+async function capOcrMejor(pases){
+  let mejor = null;
+  for(const hacer of pases){
+    const {cv, k} = await hacer();
+    const lo = await capOcr(cv, k), r = capOcrDetectar(lo), q = capOcrCalidad(r, lo);
+    if(!mejor || q>mejor.q) mejor = {lo, r, q, obj: capOcrObj};
+    if(q>=9) break;                              // ingreso, descuentos, cédula y totales que cuadran: no hace falta otro intento
+  }
+  if(mejor) capOcrObj = mejor.obj;
+  return mejor;
+}
+// Fotos y capturas: se agranda la imagen antes de leerla (las capturas pequeñas se leen mal).
 async function capOcrImagen(file){
   const img = await createImageBitmap(file);
-  const pases = img.width < 1600 ? [[3000,'grayscale(1) contrast(1.3)'],[2200,'grayscale(1)']] : [[img.width,'none']];
-  let primero = null;
-  for(const [W,filt] of pases){
+  const lienzo = (W, filt, lineas) => async () => {
     const k = W/img.width, cv = document.createElement('canvas'); cv.width = Math.round(img.width*k); cv.height = Math.round(img.height*k);
     const g = cv.getContext('2d'); g.filter = filt; g.imageSmoothingQuality = 'high'; g.drawImage(img,0,0,cv.width,cv.height);
-    const lo = await capOcr(cv);
-    const r = capParseHumano(lo) || capParseFopep(lo) || capParseProteccion(lo) || capParseCremil(lo);
-    if(r && !r.aviso) return {lo, r};
-    if(!primero || (r && !primero.r)) primero = {lo, r};
-  }
-  return primero;
+    return {cv: lineas ? capSinLineas(cv) : cv, k};
+  };
+  const W = img.width < 1600 ? 3000 : img.width;
+  return capOcrMejor([lienzo(W,'grayscale(1) contrast(1.3)'), lienzo(W,'grayscale(1) contrast(1.3)',true), lienzo(Math.min(W,2200),'grayscale(1)')]);
 }
 
 async function capPdfACanvas(file, escala, filtro){
@@ -1751,17 +1858,13 @@ async function capPdfACanvas(file, escala, filtro){
   const g = c2.getContext('2d'); g.filter = filtro; g.drawImage(cv,0,0);
   return c2;
 }
-// PDF escaneado: primero a 3x en escala de grises; si no cuadra o no sale la cédula, se intenta como antes (2,5x).
+// PDF escaneado o impreso como imagen: 3x con contraste, luego sin líneas de tabla, luego 2,5x normal.
 async function capOcrPdf(file){
-  let mejor = null;
-  for(const [esc,filt] of [[3,'grayscale(1) contrast(1.6)'],[2.5,null]]){
-    const lo = await capOcr(await capPdfACanvas(file, esc, filt));
-    const r = capParseHumano(lo) || capParseFopep(lo) || capParseProteccion(lo) || capParseCremil(lo);
-    const ok = r && !r.aviso && capDatosCliente(lo).cedula;
-    if(ok) return {lo, r};
-    if(!mejor || (r && !mejor.r) || (r && mejor.r && mejor.r.aviso && !r.aviso)) mejor = {lo, r};
-  }
-  return mejor;
+  return capOcrMejor([
+    async()=>({cv: await capPdfACanvas(file, 3, 'grayscale(1) contrast(1.6)'), k:3}),
+    async()=>({cv: capSinLineas(await capPdfACanvas(file, 3, 'grayscale(1) contrast(1.6)')), k:3}),
+    async()=>({cv: await capPdfACanvas(file, 2.5, null), k:2.5})
+  ]);
 }
 const capNumCo = t => parseInt(String(t).replace(/,\d{2}$/,'').replace(/[^\d]/g,''),10) || 0;
 // Comprobante de pago "Humano en Línea" (secretarías de educación).
@@ -2126,8 +2229,9 @@ function capParseAsulado(lineas){
   const ing = [], ded = []; let totD = null, neto = null;
   for(let k=iHead+1;k<lineas.length;k++){
     const l = lineas[k], t = capTxt(l).replace(/\s+/g,' ').trim(); let m;
-    if((m = t.match(/^Total Descuentos\s+([\d.]+)$/i))){ totD = numCO(m[1]); continue; }
-    if((m = t.match(/^TOTAL NETO A PAGAR\s+([\d.]+)$/i))){ neto = numCO(m[1]); break; }
+    if((m = t.match(/Total Descuentos\s+([\d.]+)/i))){ totD = numCO(m[1]); continue; }
+    if((m = t.match(/TOTAL NETO A PAGAR\s+([\d.]+)/i))){ neto = numCO(m[1]); break; }
+    if(/Total Pagos|Total Ingresos/i.test(t)) continue;
     const nums = l.items.filter(i=>/^[\d.]+$/.test(i.t.trim()) && i.x>=xPag-80);
     if(!nums.length) continue;
     const n = l.items.filter(i=>!nums.includes(i)).map(i=>i.t).join(' ').replace(/\s+/g,' ').trim();
@@ -2267,20 +2371,7 @@ async function capLeerColilla(file){
         if(!r) throw new Error('Leí la imagen pero no reconozco el formato. Digita los valores a mano.');
       }
     }
-    if(r){}
-    else if(/FOPEP/i.test(todo) && /Egresos/i.test(todo)) r = capParseFopep(lineas.map(capTxt));
-    else if(/FIDUPREVISORA/i.test(todo) && /DESCUENTOS/i.test(todo)) r = capParseFiduprevisora(lineas);
-    else if(/POLIC[IÍ]A NACIONAL/i.test(todo) && /DEVENGOS/i.test(todo)) r = capParsePolicia(lineas);
-    else if(/DIVRI|VETERANOS/i.test(todo) && /Devengado/i.test(todo)) r = capParseDivri(lineas);
-    else if(/Protecci[oó]n/i.test(todo) && /Descuentos Mesada/i.test(todo)) r = capParseProteccion(lineas.map(capTxt));
-    else if(/CAJA DE RETIRO DE LAS FUERZAS MILITARES/i.test(todo)) r = capParseCremil(lineas.map(capTxt));
-    else if(/SEGUROS BOL[IÍ]VAR/i.test(todo) && /COMPROBANTE DE PAGO A PENSIONADOS/i.test(todo)) r = capParseBolivar(lineas.map(capTxt));
-    else if(/AXA COLPATRIA/i.test(todo)) r = capParseAxa(lineas.map(capTxt));
-    else if(/ASULADO/i.test(todo) && /Conceptos Liquidados/i.test(todo)) r = capParseAsulado(lineas);
-    else if(/Suramericana/i.test(todo) && /Deducciones/i.test(todo)) r = capParseSura(lineas);
-    else if(/DEVENGO/i.test(todo) && /DEDUCIDO/i.test(todo) && /PENSIONADO/i.test(todo)) r = capParseDevengoDeducido(lineas);
-    else if(/CASUR|Valor Asignaci/i.test(todo) && /Descripci.n de la deducci/i.test(todo)) r = capParseCasur(lineas);
-    else if(/COLPENSIONES/i.test(todo)) r = capParseColpensiones(lineas);
+    if(!r) r = capDetectarFormato(lineas);
     if(!r && !/^image\//.test(file.type) && lineas.length){
       // El PDF tiene poco texto útil: puede ser una imagen guardada como PDF. Se intenta leer la imagen.
       box.innerHTML='Leyendo la colilla con reconocimiento de texto (puede tardar unos segundos)...';
@@ -2296,6 +2387,8 @@ async function capLeerColilla(file){
     }
     const el = document.getElementById('cap-ingreso'); el.value = r.ingreso ? '$ '+r.ingreso.toLocaleString('es-CO') : '';
     // 999 cuotas pendientes = descuento indefinido (así aparecen los embargos en CASUR).
+    // Nombres leídos de una imagen: se quitan bordes de tabla (|) y letras sueltas que deja el OCR.
+    r.lineas.forEach(d=>{ d.n = String(d.n||'').replace(/[|»«_—]+/g,' ').replace(/\s+/g,' ').replace(/(^|\s)[^\sA-Za-z0-9%ÁÉÍÓÚÑáéíóúñ]+(?=\s|$)/g,' ').trim().replace(/(\s+[A-Za-z]{1,2}[.,]?)+$/,'').replace(/\s+/g,' ').replace(/^([A-Za-z]{1,2}\s+)+(?=[A-Z0-9])/,'').trim(); });
     capDescLeidos = r.lineas.map(d=>({...d, tipo: d.tipo || (d.cuotas>=999 ? 'embargo' : capTipoConcepto(r.pagaduria, d.n)), compra:false}));
     capExtras = []; capPintarExtras();
     r.cliente = capDatosCliente(txt);
@@ -2305,6 +2398,28 @@ async function capLeerColilla(file){
     capPintarLeido(); capAplicarDescuentos();
   }catch(e){ box.innerHTML = `<span class="cap-err">${e.message}</span>`; }
   document.getElementById('cap-file').value='';
+}
+// Reconoce el formato de la colilla por su texto y usa el lector de esa pagaduría.
+function capDetectarFormato(lineas, ocr){
+  if(!lineas || !lineas.length) return null;
+  const todo = lineas.map(capTxt).join(' ');
+  let r = null;
+  try{
+    if(/FOPEP/i.test(todo) && /Egresos/i.test(todo)) r = capParseFopep(lineas.map(capTxt));
+    else if(/FIDUPREVISORA/i.test(todo) && /DESCUENTOS/i.test(todo)) r = capParseFiduprevisora(lineas);
+    else if(/POLIC[IÍ]A NACIONAL/i.test(todo) && /DEVENGOS/i.test(todo)) r = capParsePolicia(lineas);
+    else if(/DIVRI|VETERANOS/i.test(todo) && /Devengado/i.test(todo)) r = capParseDivri(lineas);
+    else if(/Protecci[oó]n/i.test(todo) && /Descuentos Mesada/i.test(todo)) r = capParseProteccion(lineas.map(capTxt));
+    else if(/CAJA DE RETIRO DE LAS FUERZAS MILITARES/i.test(todo)) r = capParseCremil(lineas.map(capTxt));
+    else if(/SEGUROS BOL[IÍ]VAR/i.test(todo) && /COMPROBANTE DE PAGO A PENSIONADOS/i.test(todo)) r = capParseBolivar(lineas.map(capTxt));
+    else if(/AXA COLPATRIA/i.test(todo)) r = capParseAxa(lineas.map(capTxt));
+    else if(/ASULADO/i.test(todo) && /Conceptos Liquidados/i.test(todo)) r = capParseAsulado(lineas);
+    else if(/Suramericana/i.test(todo) && /Deducciones/i.test(todo)) r = capParseSura(lineas);
+    else if(/DEVENGO/i.test(todo) && /DEDUCIDO/i.test(todo) && /PENSIONADO/i.test(todo)) r = capParseDevengoDeducido(lineas);
+    else if(/CASUR|Valor Asignaci/i.test(todo) && /Descripci.n de la deducci/i.test(todo)) r = capParseCasur(lineas);
+    else if(/COLPENSIONES/i.test(todo)) r = capParseColpensiones(lineas);
+  }catch(e){ return null; }
+  return r || null;
 }
 let capColillaInfo = null;
 // Lo leído se muestra como una colilla de pago (igual para todas las pagadurías), encima de los resultados.
